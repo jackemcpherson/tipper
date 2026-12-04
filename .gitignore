@@ -1,7 +1,13 @@
 node_modules/
+dist/
 dist-worker/
 .wrangler/
+.alchemy/
+.rumdl_cache/
+.scratch/
+.playwright-mcp/
+.claude/worktrees/
 *.tsbuildinfo
+*.tgz
 .env
-
 .dev.vars
