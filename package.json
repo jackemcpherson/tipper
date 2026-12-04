@@ -18,16 +18,22 @@
     "typecheck": "tsc -p tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "vp test",
     "build": "bun tools/build.ts",
+    "plan": "bun run build && alchemy plan --stage prod --no-input",
+    "deploy": "bun run build && alchemy deploy --stage prod --yes --no-input",
     "types": "wrangler types src/env.d.ts --env-interface Env --include-runtime false"
   },
   "dependencies": {
-    "effect": "4.1.6"
+    "effect": "4.2.0"
   },
   "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
     "@cloudflare/workers-types": "5.20261125.1",
-    "@effect/vitest": "4.1.6",
+    "@effect/platform-bun": "4.2.0",
+    "@effect/platform-node": "4.2.0",
+    "@effect/vitest": "4.2.0",
     "@oxlint/plugins": "1.95.0",
     "@types/bun": "1.4.5",
+    "alchemy": "2.0.0-beta.88",
     "miniflare": "5.20260730.0-alpha",
     "typescript": "7.0.2",
     "vite-plus": "1.8.0",
