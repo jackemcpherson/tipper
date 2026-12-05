@@ -19,7 +19,7 @@ export default Alchemy.Stack(
 
     const worker = yield* Cloudflare.Worker("tipper", {
       name: "tipper",
-      main: "./dist-worker/index.js",
+      main: "./dist-worker/worker.js",
       compatibility: {
         date: "2026-07-01",
         flags: ["no_nodejs_compat"],

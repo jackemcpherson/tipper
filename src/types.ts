@@ -4,7 +4,7 @@ const Id = Schema.Int.check(Schema.isGreaterThan(0));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const Stat = Schema.NullOr(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)));
 
-/** A UTC instant as D1 stores it, compared as text throughout. */
+/** A UTC instant as D1 stores it, compared numerically via Date.parse or julianday. */
 export const InstantSchema = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/),
 );
@@ -119,7 +119,6 @@ export type Lineup = typeof LineupSchema.Type;
 
 const PriorSchema = Schema.Struct({
   player_id: Id,
-  team_id: Id,
   off_pav: Schema.NullOr(Schema.Finite),
   mid_pav: Schema.NullOr(Schema.Finite),
   def_pav: Schema.NullOr(Schema.Finite),

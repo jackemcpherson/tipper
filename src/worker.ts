@@ -64,17 +64,24 @@ async function tips(url: URL, db: D1Database): Promise<Response> {
   if (!stored.length) return json({ error: "Unknown round" }, 404);
 
   // Serve the whole round or nothing: every match needs a consistent tip and a Squiggle identity.
+  const missing: Array<number> = [];
+
   const feed = stored.flatMap((tip) => {
     if (
       !tip.consistent ||
       !tip.game_id ||
+      !tip.squiggle_home_id ||
+      !tip.squiggle_away_id ||
       !tip.home_name ||
       !tip.away_name ||
       !tip.winner ||
       tip.issued_margin === null ||
       tip.issued_probability === null
-    )
+    ) {
+      missing.push(tip.id);
+
       return [];
+    }
 
     const isHome = tip.winner === "home";
     const hmargin = Math.round(tip.issued_margin);
@@ -98,14 +105,7 @@ async function tips(url: URL, db: D1Database): Promise<Response> {
     ];
   });
 
-  if (feed.length !== stored.length)
-    return json(
-      {
-        error: "Round feed unavailable",
-        missing: stored.filter((tip) => !tip.consistent || !tip.game_id).map((tip) => tip.id),
-      },
-      503,
-    );
+  if (missing.length) return json({ error: "Round feed unavailable", missing }, 503);
 
   return json({ tips: feed });
 }
@@ -128,7 +128,7 @@ async function health(db: D1Database, now: Date): Promise<Response> {
     expected.filter(
       (tip) =>
         tip.kickoff_at &&
-        tip.kickoff_at > now.toISOString() &&
+        Date.parse(tip.kickoff_at) > now.getTime() &&
         tip.generated_at &&
         now.getTime() - Date.parse(tip.generated_at) >
           refreshInterval(tip.kickoff_at, now) + 5 * 60_000,
@@ -187,16 +187,43 @@ async function isAuthenticated(request: Request, token: string | undefined): Pro
   return crypto.subtle.timingSafeEqual(expected, actual);
 }
 
+/** Read at most `MAX_REFRESH_BYTES` from the request stream, rejecting oversized payloads early. */
+async function readBoundedText(request: Request): Promise<string | undefined> {
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_REFRESH_BYTES) return undefined;
+
+  const reader = request.body?.getReader();
+
+  if (!reader) return "";
+
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    bytes += chunk.value.byteLength;
+
+    if (bytes > MAX_REFRESH_BYTES) {
+      await reader.cancel();
+
+      return undefined;
+    }
+
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+
+  return text + decoder.decode();
+}
+
 /** Publish one round on demand, through the same publisher and locks as the scheduler. */
 async function refresh(request: Request, env: Env): Promise<Response> {
   if (!(await isAuthenticated(request, env.ADMIN_TOKEN)))
     return json({ error: "Unauthorized" }, 401);
 
-  const body = await request.arrayBuffer();
+  const body = await readBoundedText(request);
 
-  if (body.byteLength > MAX_REFRESH_BYTES) return json({ error: "Request too large" }, 413);
+  if (body === undefined) return json({ error: "Request too large" }, 413);
 
-  const parsed = decodeJson(new TextDecoder().decode(body));
+  const parsed = decodeJson(body);
 
   if (Option.isNone(parsed)) return json({ error: "Invalid JSON" }, 400);
 
