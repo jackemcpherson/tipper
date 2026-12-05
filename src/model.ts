@@ -87,8 +87,12 @@ function assertUnique<T>(rows: ReadonlyArray<T>, key: (row: T) => string | numbe
 
 type Completed = Fixture & { readonly home_points: number; readonly away_points: number };
 
+const matchTime = (match: Fixture): number =>
+  Date.parse(match.kickoff_at ?? `${match.date}T00:00:00.000Z`);
+
 /** Completed matches that may inform this snapshot, oldest first. */
 function completedBefore(snapshot: Snapshot): ReadonlyArray<Completed> {
+  const observedAt = Date.parse(snapshot.observedAt);
   const candidates = new Set(snapshot.candidates.map((fixture) => fixture.id));
 
   return snapshot.matches
@@ -100,14 +104,9 @@ function completedBefore(snapshot: Snapshot): ReadonlyArray<Completed> {
         !candidates.has(match.id) &&
         match.year >= 2020 &&
         match.season_key <= snapshot.round.seasonKey &&
-        (match.kickoff_at ?? `${match.date}T00:00:00.000Z`) < snapshot.observedAt,
+        matchTime(match) < observedAt,
     )
-    .toSorted(
-      (a, b) =>
-        a.year - b.year ||
-        (a.kickoff_at ?? a.date).localeCompare(b.kickoff_at ?? b.date) ||
-        a.id - b.id,
-    );
+    .toSorted((a, b) => a.year - b.year || matchTime(a) - matchTime(b) || a.id - b.id);
 }
 
 /** A team's current-season totals. Mutated only while ratings are rebuilt. */
@@ -284,6 +283,7 @@ export function predict(snapshot: Snapshot): ReadonlyArray<Prediction> {
   assertUnique(snapshot.stats, (row) => `${row.match_id}:${row.player_id}`);
   assertUnique(snapshot.priors, (prior) => prior.player_id);
 
+  const observedAt = Date.parse(snapshot.observedAt);
   const ratings = rebuild(snapshot);
   const priors = new Map(snapshot.priors.map((prior) => [prior.player_id, prior]));
   const lineupSize = MODEL.lineupSize[snapshot.round.competition];
@@ -294,7 +294,7 @@ export function predict(snapshot: Snapshot): ReadonlyArray<Prediction> {
       fixture.round_number !== snapshot.round.round ||
       fixture.status !== "Upcoming" ||
       !fixture.kickoff_at ||
-      fixture.kickoff_at <= snapshot.observedAt ||
+      Date.parse(fixture.kickoff_at) <= observedAt ||
       fixture.home_team_id === fixture.away_team_id
     )
       throw new Error("Ineligible target");
@@ -311,7 +311,7 @@ export function predict(snapshot: Snapshot): ReadonlyArray<Prediction> {
       lineups.some(
         (lineup) =>
           (lineup.team_id !== fixture.home_team_id && lineup.team_id !== fixture.away_team_id) ||
-          lineup.observed_at > snapshot.observedAt,
+          Date.parse(lineup.observed_at) > observedAt,
       ) ||
       selected(fixture.home_team_id).length !== lineupSize ||
       selected(fixture.away_team_id).length !== lineupSize;

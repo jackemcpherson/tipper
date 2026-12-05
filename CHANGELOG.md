@@ -2,14 +2,26 @@
 
 User-visible production changes.
 
-## Unreleased
+## 4.1.0 - 2026-12-04
 
 Restructure the Worker for 2027 without changing endpoints, stored tips, model
 output or cadence. Validation moves from Zod to `effect/Schema`, so a failed
-weekly-report attempt records a differently worded validation error.
+weekly-report attempt records a differently worded validation error. Deployment
+now runs through Alchemy v2 GitOps.
 
 Invalid `/tips` parameters return one 400 message. The scheduler no longer
 writes the unread `tipper_status.reporting_at` column.
+
+Default `/tips` round selection now skips unpublished rounds outside the
+seven-day window and serves the latest published round instead of 503. Locked
+captures remain readable through `/tips` after post-kickoff schedule or venue
+updates, while invalidated unlocked projections still fail closed.
+
+Snapshot reads aggregate multi-team prior PAV per player and include completed
+matches whose local date is one day ahead of UTC. All UTC instant comparisons
+now use numeric epoch or Julian-day order rather than text. `POST /admin/refresh`
+streams and bounds request bodies before parsing. Squiggle identity sync clears
+every affected match when a round contains duplicate pairings.
 
 ## 4.0.0 - 2026-10-04
 
