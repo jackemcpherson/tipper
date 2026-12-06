@@ -12,6 +12,8 @@ jobs:
   ci:
     name: CI checks
     uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
 
   plan:
     name: Plan / prod

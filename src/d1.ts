@@ -7,6 +7,10 @@ export const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 export const MATCHES =
   "FROM matches m JOIN seasons s ON s.id=m.season_id JOIN competitions c ON c.id=s.competition_id";
 
+/** Squiggle game identity join predicate for aliases `g`, `m` and `s`. */
+export const GAME_IDENTITY =
+  "g.match_id=m.id AND g.home_team_id=m.home_team_id AND g.away_team_id=m.away_team_id AND g.year=s.year AND g.round=m.round_number";
+
 /**
  * Decode the rows of a completed query. Rows are checked here, once, so the rest of the
  * Worker can trust their types.

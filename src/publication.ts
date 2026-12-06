@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { decodeRows, MATCHES, NOW, row, rows } from "./d1";
+import { decodeRows, GAME_IDENTITY, MATCHES, NOW, row, rows } from "./d1";
 import { MODEL, type Prediction, predict } from "./model";
 import {
   CompetitionSchema,
@@ -23,7 +23,9 @@ const MODEL_VERSION = `${MODEL.identity}@${SOURCE_REVISION}`;
  */
 
 /** The latest admitted capture owns the lock, including after projection invalidation. */
-const ELIGIBLE = `m.status='Upcoming' AND julianday(m.kickoff_at)>julianday('now')
+const ELIGIBLE = `m.status='Upcoming'
+ AND m.kickoff_at>=date('now','-1 day') AND m.kickoff_at<=date('now','+8 days')
+ AND julianday(m.kickoff_at)>julianday('now')
  AND julianday(m.kickoff_at)<=julianday('now','+7 days')
  AND NOT EXISTS (SELECT 1 FROM tipper_predictions p WHERE p.match_id=m.id
    AND p.run_id=(SELECT MAX(q.run_id) FROM tipper_predictions q WHERE q.match_id=m.id)
@@ -44,7 +46,7 @@ const LINKED = `mp.tipper_run_id IS p.run_id AND mp.predicted_margin IS p.issued
 const IN_ROUND = "c.code=? AND s.season_key=? AND m.round_number=?";
 
 const COMPLETE =
-  "m.status='Complete' AND m.home_points>=0 AND m.away_points>=0 AND m.date<date('now','+1 day')";
+  "m.status='Complete' AND m.home_points>=0 AND m.away_points>=0 AND m.date<=date('now','+1 day')";
 
 const FIXTURE_COLUMNS =
   "m.id,m.season_id,m.round_number,m.home_team_id,m.away_team_id,m.venue_id,m.external_afl_id,m.kickoff_at,m.date,m.status,m.home_points,m.away_points,s.year,s.season_key";
@@ -103,9 +105,9 @@ async function readSnapshot(
       .bind(...upTo),
     db
       .prepare(
-        `SELECT p.player_id,p.team_id,p.off_pav,p.mid_pav,p.def_pav FROM player_season_pav p JOIN seasons s ON s.id=p.season_id
+        `SELECT p.player_id,SUM(COALESCE(p.off_pav,0)) AS off_pav,SUM(COALESCE(p.mid_pav,0)) AS mid_pav,SUM(COALESCE(p.def_pav,0)) AS def_pav FROM player_season_pav p JOIN seasons s ON s.id=p.season_id
       JOIN competitions c ON c.id=s.competition_id WHERE c.code=? AND s.season_key=(
-        SELECT MAX(previous.season_key) FROM seasons previous WHERE previous.competition_id=s.competition_id AND previous.season_key<?) LIMIT 2001`,
+        SELECT MAX(previous.season_key) FROM seasons previous WHERE previous.competition_id=s.competition_id AND previous.season_key<?) GROUP BY p.player_id LIMIT 2001`,
       )
       .bind(...upTo),
     db
@@ -436,14 +438,23 @@ export type StoredTip = typeof StoredTipSchema.Type;
 const STORED = `SELECT c.code AS competition,m.id,m.kickoff_at,
   p.winner,p.issued_margin,p.issued_probability,mp.generated_at,g.game_id,g.home_name,g.away_name,
   g.squiggle_home_id,g.squiggle_away_id,
-  CASE WHEN r.published_at IS NOT NULL AND mp.model_version=r.model_version
-    AND ${LINKED} AND ${SAME_FIXTURE} AND ${SAME_KICKOFF} THEN 1 ELSE 0 END AS consistent
+  CASE WHEN r.published_at IS NOT NULL
+    AND m.home_team_id=p.home_team_id AND m.away_team_id=p.away_team_id
+    AND m.season_id=p.season_id AND m.round_number=p.round_number
+    AND ((mp.match_id IS NOT NULL AND mp.model_version=r.model_version
+      AND ${LINKED} AND m.venue_id IS p.venue_id AND m.external_afl_id IS p.external_afl_id
+      AND ${SAME_KICKOFF})
+    OR (mp.match_id IS NULL AND julianday(p.kickoff_at)<=julianday('now')))
+  THEN 1 ELSE 0 END AS consistent
   ${MATCHES}
   LEFT JOIN match_predictions mp ON mp.match_id=m.id
-  LEFT JOIN tipper_predictions p ON p.match_id=m.id AND p.run_id=mp.tipper_run_id
+  LEFT JOIN tipper_predictions p ON p.match_id=m.id AND p.run_id=COALESCE(
+    mp.tipper_run_id,
+    (SELECT MAX(q.run_id) FROM tipper_predictions q JOIN tipper_runs qr ON qr.id=q.run_id
+      WHERE q.match_id=m.id AND qr.published_at IS NOT NULL)
+  )
   LEFT JOIN tipper_runs r ON r.id=p.run_id
-  LEFT JOIN tipper_game_ids g ON g.match_id=m.id AND g.home_team_id=m.home_team_id
-    AND g.away_team_id=m.away_team_id AND g.year=s.year AND g.round=m.round_number`;
+  LEFT JOIN tipper_game_ids g ON ${GAME_IDENTITY}`;
 
 /** The AFLM matches of one round with their issued tips, in kickoff order. */
 export async function roundTips(
@@ -461,17 +472,22 @@ export async function roundTips(
   );
 }
 
-/** The next AFLM round to kick off, or failing that the most recent round with issued tips. */
+/** The next AFLM round inside the publication window, or failing that the most recent published round. */
 export async function currentRound(
   db: D1Database,
 ): Promise<{ readonly year: number; readonly round: number } | undefined> {
   return row(
     Schema.Struct({ year: Schema.Int, round: Schema.Int }),
     db.prepare(
-      `SELECT s.year,m.round_number AS round ${MATCHES} WHERE c.code='AFLM'
-      AND (m.status='Upcoming' OR EXISTS(SELECT 1 FROM match_predictions mp WHERE mp.match_id=m.id AND mp.tipper_run_id IS NOT NULL))
+      `SELECT s.year,m.round_number AS round ${MATCHES} WHERE c.code='AFLM' AND m.round_number IS NOT NULL
+      AND NOT EXISTS(SELECT 1 FROM matches later WHERE later.season_id=m.season_id AND later.round_number=m.round_number
+        AND later.status='Upcoming' AND julianday(later.kickoff_at)>julianday('now','+7 days'))
+      AND ((m.status='Upcoming' AND m.kickoff_at>=date('now','-1 day') AND m.kickoff_at<=date('now','+8 days')
+          AND julianday(m.kickoff_at)>julianday('now') AND julianday(m.kickoff_at)<=julianday('now','+7 days'))
+        OR EXISTS(SELECT 1 FROM tipper_predictions p JOIN tipper_runs r ON r.id=p.run_id WHERE p.match_id=m.id AND r.published_at IS NOT NULL))
       ORDER BY CASE WHEN m.status='Upcoming' AND julianday(m.kickoff_at)>julianday('now') THEN 0 ELSE 1 END,
-        CASE WHEN m.status='Upcoming' THEN m.kickoff_at END ASC,m.kickoff_at DESC LIMIT 1`,
+        CASE WHEN m.status='Upcoming' AND julianday(m.kickoff_at)>julianday('now') THEN julianday(m.kickoff_at) END ASC,
+        julianday(m.kickoff_at) DESC LIMIT 1`,
     ),
   );
 }
@@ -489,9 +505,10 @@ export async function expectedTips(
     db
       .prepare(
         `${STORED} WHERE c.code IN ('AFLM','AFLW') AND
-    ((m.kickoff_at>=? AND julianday(m.kickoff_at)<=julianday(?,'+7 days') AND m.status IN ('Upcoming','Live'))
+    ((m.kickoff_at>=substr(?,1,10) AND m.kickoff_at<=date(?,'+8 days')
+      AND julianday(m.kickoff_at)>=julianday(?) AND julianday(m.kickoff_at)<=julianday(?,'+7 days') AND m.status IN ('Upcoming','Live'))
     OR (m.kickoff_at IS NULL AND m.date>=substr(?,1,10) AND m.date<=date(?,'+7 days') AND m.status='Upcoming'))`,
       )
-      .bind(activatedAt, instant, instant, instant),
+      .bind(activatedAt, instant, activatedAt, instant, instant, instant),
   );
 }
