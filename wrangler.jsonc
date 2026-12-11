@@ -9,7 +9,7 @@
   "main": "src/worker.ts",
   // `bun run build` replaces this with the Git revision it publishes.
   "define": { "SOURCE_REVISION": "\"development\"" },
-  "compatibility_date": "2026-07-01",
+  "compatibility_date": "2026-07-30",
   "workers_dev": true,
   "preview_urls": false,
   "secrets": { "required": ["ADMIN_TOKEN"] },

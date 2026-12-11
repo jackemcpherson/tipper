@@ -114,7 +114,7 @@ beforeAll(async () => {
   mf = new Miniflare({
     modules: true,
     scriptPath: "dist-worker/worker.js",
-    compatibilityDate: "2026-07-01",
+    compatibilityDate: "2026-07-30",
     d1Databases: { DB: "test" },
     bindings: { ADMIN_TOKEN: "test-token" },
     // The scheduler reads Squiggle; tests never reach the network.
@@ -303,7 +303,7 @@ describe("native D1 publication", () => {
     const prepared = await prepare(db, { competition: "AFLW", seasonKey: "2023", round: 2 });
 
     expect(prepared.snapshot.priors).toEqual([
-      { player_id: 1, team_id: 5, off_pav: 7, mid_pav: 7, def_pav: 7 },
+      { player_id: 1, off_pav: 7, mid_pav: 7, def_pav: 7 },
     ]);
   });
 });
@@ -512,5 +512,251 @@ describe("weekly report and Squiggle identities", () => {
       resolveIdentities(db, squiggleServing({ games: [game, { ...game, id: 102 }] }), 2026, 2),
     ).rejects.toThrow("Ambiguous");
     expect(await count("tipper_game_ids")).toBe(0);
+  });
+
+  it("falls back to the latest published round when upcoming rounds lie outside seven days", async () => {
+    await publishRound(db, round);
+    await db
+      .prepare(
+        "INSERT INTO matches(id,season_id,round,round_number,round_type,date,home_team_id,away_team_id,status,kickoff_at) VALUES(3,1,'R3',3,'Regular',?,1,2,'Upcoming',?)",
+      )
+      .bind(instant(10 * 24 * 3600_000).slice(0, 10), instant(10 * 24 * 3600_000))
+      .run();
+    await db
+      .prepare(
+        "UPDATE matches SET status='Complete',home_points=80,away_points=70 WHERE id IN (1,2)",
+      )
+      .run();
+
+    for (const [match, home, away] of [
+      [1, 1, 2],
+      [2, 3, 4],
+    ] as const)
+      await db
+        .prepare("INSERT INTO tipper_game_ids VALUES(?,?,2026,2,?,?,?,?,?,?,?)")
+        .bind(
+          match,
+          100 + match,
+          home,
+          away,
+          10 + home,
+          10 + away,
+          home === 1 ? "Alpha" : "Gamma",
+          away === 2 ? "Beta" : "Delta",
+          instant(0),
+        )
+        .run();
+
+    const response = await mf.dispatchFetch("https://tipper.test/tips");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      tips: [
+        { gameid: 101, round: 2 },
+        { gameid: 102, round: 2 },
+      ],
+    });
+  });
+
+  it("keeps serving a locked round after a post-kickoff schedule adjustment", async () => {
+    await publishRound(db, round);
+    await db
+      .prepare("UPDATE tipper_predictions SET kickoff_at=? WHERE match_id=1")
+      .bind(instant(-1000))
+      .run();
+    await db.prepare("UPDATE matches SET kickoff_at=? WHERE id=1").bind(instant(60_000)).run();
+
+    for (const [match, home, away] of [
+      [1, 1, 2],
+      [2, 3, 4],
+    ] as const)
+      await db
+        .prepare("INSERT OR REPLACE INTO tipper_game_ids VALUES(?,?,2026,2,?,?,?,?,?,?,?)")
+        .bind(
+          match,
+          100 + match,
+          home,
+          away,
+          10 + home,
+          10 + away,
+          home === 1 ? "Alpha" : "Gamma",
+          away === 2 ? "Beta" : "Delta",
+          instant(0),
+        )
+        .run();
+
+    const response = await mf.dispatchFetch("https://tipper.test/tips?year=2026&round=2");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      tips: [{ gameid: 101 }, { gameid: 102 }],
+    });
+  });
+
+  it("aggregates prior PAV across multiple teams for one player", async () => {
+    await db.batch([
+      db.prepare("INSERT INTO seasons(id,competition_id,year,season_key) VALUES(10,1,2025,'2025')"),
+      db.prepare("INSERT INTO players(id,surname) VALUES(1,'One')"),
+      db.prepare(
+        "INSERT INTO player_season_pav(player_id,season_id,team_id,off_pav,mid_pav,def_pav,total_pav) VALUES(1,10,1,3,2,1,6),(1,10,2,1,1,1,3)",
+      ),
+    ]);
+
+    const prepared = await prepare(db, round);
+
+    expect(prepared.snapshot.priors).toEqual([
+      { player_id: 1, off_pav: 4, mid_pav: 3, def_pav: 2 },
+    ]);
+    expect(await commit(db, prepared)).toBe(2);
+  });
+
+  it("does not fall back to a superseded capture after an unlocked reschedule is invalidated", async () => {
+    await publishRound(db, round);
+    await db.prepare("UPDATE matches SET kickoff_at=? WHERE id=1").bind(instant(7200_000)).run();
+    await publishRound(db, round);
+    // Run 1's old kickoff has passed, while Run 2 (the active lock owner) is still in the future.
+    await db
+      .prepare(
+        "UPDATE tipper_predictions SET kickoff_at=? WHERE match_id=1 AND run_id=(SELECT MIN(run_id) FROM tipper_predictions WHERE match_id=1)",
+      )
+      .bind(instant(-1000))
+      .run();
+    // Trigger projection invalidation on the still-unlocked match.
+    await db.prepare("UPDATE matches SET external_afl_id='updated-fixture' WHERE id=1").run();
+
+    for (const [match, home, away] of [
+      [1, 1, 2],
+      [2, 3, 4],
+    ] as const)
+      await db
+        .prepare("INSERT OR REPLACE INTO tipper_game_ids VALUES(?,?,2026,2,?,?,?,?,?,?,?)")
+        .bind(
+          match,
+          100 + match,
+          home,
+          away,
+          10 + home,
+          10 + away,
+          home === 1 ? "Alpha" : "Gamma",
+          away === 2 ? "Beta" : "Delta",
+          instant(0),
+        )
+        .run();
+
+    const response = await mf.dispatchFetch("https://tipper.test/tips?year=2026&round=2");
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ missing: [1] });
+  });
+
+  it("prefers a just-started round over an older completed round in default /tips selection", async () => {
+    await publishRound(db, round);
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO matches(id,season_id,round,round_number,round_type,date,home_team_id,away_team_id,status,kickoff_at,home_points,away_points) VALUES(3,1,'R1',1,'Regular',?,1,2,'Complete',?,90,70)",
+        )
+        .bind(instant(-7 * 24 * 3600_000).slice(0, 10), instant(-7 * 24 * 3600_000)),
+      db.prepare("UPDATE matches SET kickoff_at=? WHERE id IN (1,2)").bind(instant(-60_000)),
+    ]);
+    await db
+      .prepare("UPDATE tipper_predictions SET kickoff_at=? WHERE match_id IN (1,2)")
+      .bind(instant(-60_000))
+      .run();
+
+    for (const [match, home, away] of [
+      [1, 1, 2],
+      [2, 3, 4],
+    ] as const)
+      await db
+        .prepare("INSERT OR REPLACE INTO tipper_game_ids VALUES(?,?,2026,2,?,?,?,?,?,?,?)")
+        .bind(
+          match,
+          100 + match,
+          home,
+          away,
+          10 + home,
+          10 + away,
+          home === 1 ? "Alpha" : "Gamma",
+          away === 2 ? "Beta" : "Delta",
+          instant(0),
+        )
+        .run();
+
+    const response = await mf.dispatchFetch("https://tipper.test/tips");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      tips: [
+        { gameid: 101, round: 2 },
+        { gameid: 102, round: 2 },
+      ],
+    });
+  });
+
+  it("clears all ambiguous match identities when D1 has duplicate pairings in one round", async () => {
+    const game: Game = {
+      id: 101,
+      hteam: "Alpha",
+      ateam: "Beta",
+      hteamid: 11,
+      ateamid: 12,
+      year: 2026,
+      round: 2,
+    };
+
+    await db
+      .prepare(
+        "INSERT INTO matches(id,season_id,round,round_number,round_type,date,home_team_id,away_team_id,status,kickoff_at) VALUES(3,1,'R2',2,'Regular',?,1,2,'Upcoming',?)",
+      )
+      .bind(instant(48 * 3600_000).slice(0, 10), instant(48 * 3600_000))
+      .run();
+
+    for (const [match, gameId] of [
+      [1, 101],
+      [3, 103],
+    ] as const)
+      await db
+        .prepare("INSERT INTO tipper_game_ids VALUES(?,?,2026,2,1,2,11,12,'Alpha','Beta',?)")
+        .bind(match, gameId, instant(0))
+        .run();
+
+    await expect(
+      resolveIdentities(db, squiggleServing({ games: [game] }), 2026, 2),
+    ).rejects.toThrow("Ambiguous");
+    expect(await count("tipper_game_ids")).toBe(0);
+  });
+
+  it("includes completed matches whose local date is one day ahead of UTC", async () => {
+    await db
+      .prepare(
+        "INSERT INTO matches(id,season_id,round,round_number,round_type,date,home_team_id,away_team_id,status,kickoff_at,home_points,away_points) VALUES(3,1,'R1',1,'Regular',date('now','+1 day'),1,2,'Complete',?,90,70)",
+      )
+      .bind(instant(-60_000))
+      .run();
+
+    const prepared = await prepare(db, round);
+
+    expect(prepared.snapshot.matches.map((match) => match.id)).toContain(3);
+  });
+
+  it("excludes captures published milliseconds after a second-precision kickoff", async () => {
+    await publishRound(db, round);
+    await db.batch([
+      db.prepare("INSERT INTO tipper_status(id,activated_at) VALUES(1,'2026-03-01T00:00:00Z')"),
+      db.prepare(
+        "UPDATE tipper_predictions SET kickoff_at='2026-08-22T00:00:00Z',published_at='2026-08-22T00:00:00.500Z'",
+      ),
+      db.prepare("UPDATE tipper_runs SET published_at='2026-08-22T00:00:00.500Z'"),
+      db.prepare(
+        "UPDATE matches SET status='Complete',home_points=90,away_points=60,kickoff_at='2026-08-22T00:00:00Z'",
+      ),
+    ]);
+
+    await collectReport(db, squiggleServing({}), new Date("2026-08-24T22:05:00Z"));
+
+    expect(await latestReport(db, 2026, new Date("2026-08-24T22:06:00Z"))).toMatchObject({
+      report: { coverage: { expected: 2, published: 0, missing: [1, 2] } },
+    });
   });
 });

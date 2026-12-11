@@ -1,7 +1,7 @@
 import { Schema, SchemaTransformation } from "effect";
-import { MATCHES, NOW, rows } from "./d1";
+import { GAME_IDENTITY, MATCHES, NOW, rows } from "./d1";
 
-const USER_AGENT = "tipper-worker/2.0 (jackemcpherson@gmail.com)";
+const USER_AGENT = "tipper-worker/4.1.0 (jackemcpherson@gmail.com)";
 const Id = Schema.Int.check(Schema.isGreaterThan(0));
 
 /** Squiggle sends numbers as numbers or numeric strings. */
@@ -143,18 +143,25 @@ export async function resolveIdentities(
   );
 
   const statements: Array<D1PreparedStatement> = [];
+  const ambiguous: Array<number> = [];
 
   for (const match of matches) {
+    const hasDuplicateMatch =
+      matches.filter(
+        (candidate) =>
+          candidate.home_team_id === match.home_team_id &&
+          candidate.away_team_id === match.away_team_id,
+      ).length > 1;
+
     const [game, ...others] = games.filter(
       (candidate) =>
         candidate.hteam === squiggleName(match.home) &&
         candidate.ateam === squiggleName(match.away),
     );
 
-    if (others.length) {
-      await db.prepare("DELETE FROM tipper_game_ids WHERE match_id=?").bind(match.id).run();
-
-      throw new Error("Ambiguous Squiggle mapping");
+    if (hasDuplicateMatch || others.length) {
+      ambiguous.push(match.id);
+      continue;
     }
 
     if (!game) continue;
@@ -191,6 +198,16 @@ export async function resolveIdentities(
     );
   }
 
+  if (ambiguous.length) {
+    await db.batch(
+      ambiguous.map((matchId) =>
+        db.prepare("DELETE FROM tipper_game_ids WHERE match_id=?").bind(matchId),
+      ),
+    );
+
+    throw new Error("Ambiguous Squiggle mapping");
+  }
+
   if (statements.length) await db.batch(statements);
 }
 
@@ -207,8 +224,11 @@ export async function syncIdentities(db: D1Database, api: Squiggle): Promise<voi
     Schema.Struct({ year: Schema.Int, round: Schema.Int }),
     db.prepare(
       `SELECT DISTINCT s.year,m.round_number AS round ${MATCHES}
-    LEFT JOIN tipper_game_ids g ON g.match_id=m.id WHERE c.code='AFLM' AND g.match_id IS NULL
-    AND m.kickoff_at>=(SELECT activated_at FROM tipper_status WHERE id=1)
+    LEFT JOIN tipper_game_ids g ON ${GAME_IDENTITY}
+    WHERE c.code='AFLM' AND m.round_number IS NOT NULL AND g.match_id IS NULL
+    AND m.kickoff_at>=substr((SELECT activated_at FROM tipper_status WHERE id=1),1,10)
+    AND m.kickoff_at<=date('now','+8 days')
+    AND julianday(m.kickoff_at)>=julianday((SELECT activated_at FROM tipper_status WHERE id=1))
     AND julianday(m.kickoff_at)<=julianday('now','+7 days') LIMIT 40`,
     ),
   );

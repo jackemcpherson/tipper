@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { decodeRows, MATCHES, row, rows } from "./d1";
+import { decodeRows, GAME_IDENTITY, MATCHES, row, rows } from "./d1";
 import { SAME_FIXTURE, SAME_KICKOFF } from "./publication";
 import { type FieldTip, type Squiggle, squiggleName } from "./squiggle";
 import { type Side, SideSchema } from "./types";
@@ -173,6 +173,7 @@ export function score(matches: ReadonlyArray<ScoringMatch>, field: ReadonlyArray
 
   const punters = comparisons.find((comparison) => comparison.source === "Punters");
   const marketGap = punters?.count ? punters.modelTips - punters.tips : null;
+  const pairedIds = new Set(comparisons.flatMap((comparison) => comparison.matchIds));
 
   return {
     fixtureCorrections: idsWhere(matches, (match) => match.fixture_changed === 1),
@@ -181,10 +182,7 @@ export function score(matches: ReadonlyArray<ScoringMatch>, field: ReadonlyArray
       expected: matches.length,
       published: covered.length,
       missing: idsWhere(matches, (match) => match.run_id === null),
-      missingField: idsWhere(
-        covered,
-        (match) => !comparisons.some((comparison) => comparison.matchIds.includes(match.id)),
-      ),
+      missingField: idsWhere(covered, (match) => !pairedIds.has(match.id)),
     },
     correct: modelTips,
     accuracy: covered.length ? modelTips / covered.length : null,
@@ -289,7 +287,7 @@ export async function latestReport(
   return {
     observedAt: retained?.observed_at ?? null,
     status: latest?.status ?? "unavailable",
-    stale: !retained || retained.week < reportingWeek(now),
+    stale: !retained || Date.parse(retained.week) < Date.parse(reportingWeek(now)),
     latestAttempt: latest ?? null,
     report: retained?.result ?? null,
   };
@@ -319,7 +317,7 @@ export async function collectReport(db: D1Database, api: Squiggle, now: Date): P
     db.prepare("SELECT activated_at FROM tipper_status WHERE id=1"),
   );
 
-  if (!activation || week < activation.activated_at) return;
+  if (!activation || Date.parse(week) < Date.parse(activation.activated_at)) return;
 
   const previous = await row(
     Schema.Struct({ status: Schema.String, observed_at: Schema.String }),
@@ -352,13 +350,13 @@ export async function collectReport(db: D1Database, api: Squiggle, now: Date): P
         THEN p.run_id ELSE NULL END AS run_id,p.winner,p.issued_margin,p.issued_probability,r.source_revision,COALESCE(p.kickoff_at,m.kickoff_at) AS kickoff_at
       ${MATCHES}
       JOIN teams h ON h.id=m.home_team_id JOIN teams a ON a.id=m.away_team_id
-      LEFT JOIN tipper_game_ids g ON g.match_id=m.id AND g.home_team_id=m.home_team_id AND g.away_team_id=m.away_team_id
+      LEFT JOIN tipper_game_ids g ON ${GAME_IDENTITY}
       LEFT JOIN tipper_predictions p ON p.match_id=m.id AND p.run_id=(SELECT MAX(q.run_id) FROM tipper_predictions q
-        JOIN tipper_runs qr ON qr.id=q.run_id WHERE q.match_id=m.id AND qr.published_at<q.kickoff_at
+        JOIN tipper_runs qr ON qr.id=q.run_id WHERE q.match_id=m.id AND julianday(qr.published_at)<julianday(q.kickoff_at)
         AND qr.published_at IS NOT NULL)
       LEFT JOIN tipper_runs r ON r.id=p.run_id
       WHERE c.code='AFLM' AND s.year=? AND m.status='Complete' AND m.home_points>=0 AND m.away_points>=0
-        AND ((COALESCE(p.kickoff_at,m.kickoff_at)>=? AND COALESCE(p.kickoff_at,m.kickoff_at)<=?)
+        AND ((julianday(COALESCE(p.kickoff_at,m.kickoff_at))>=julianday(?) AND julianday(COALESCE(p.kickoff_at,m.kickoff_at))<=julianday(?))
         OR (p.kickoff_at IS NULL AND m.kickoff_at IS NULL AND m.date>=substr(?,1,10) AND m.date<=substr(?,1,10)))`,
         )
         .bind(season, activation.activated_at, week, activation.activated_at, week),
