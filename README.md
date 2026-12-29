@@ -52,5 +52,6 @@ The build embeds the complete source revision. CI refuses to publish a dirty tre
 - [Research reproduction](docs/research.md) identifies the preserved revision.
 - [2026 backfill](docs/backfill-2026.md) documents historical predictions and consumer queries.
 
-Merging publishes an immutable artefact to R2. The cloudflare-infra GitOps process
-applies the pinned artefact. AFL-MCP owns all shared-schema migrations.
+Merging to `main` deploys. `.github/workflows/gitops.yml` runs the checks, builds
+the Worker, applies `alchemy.run.ts` and then reads `/health`. AFL-MCP owns all
+shared-schema migrations.
