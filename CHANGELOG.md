@@ -2,6 +2,15 @@
 
 User-visible production changes.
 
+## 4.1.1 - 2026-12-29
+
+Maintenance release. Endpoints, stored tips, model output and cadence do not
+change.
+
+Update Effect to 4.2.1. Describe the Alchemy deployment in the README and
+operations guide, which still sent readers to the retired one. Run the checks
+once per change instead of twice.
+
 ## 4.1.0 - 2026-12-04
 
 Restructure the Worker for 2027 without changing endpoints, stored tips, model

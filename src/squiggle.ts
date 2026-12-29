@@ -1,7 +1,7 @@
 import { Schema, SchemaTransformation } from "effect";
 import { GAME_IDENTITY, MATCHES, NOW, rows } from "./d1";
 
-const USER_AGENT = "tipper-worker/4.1.0 (jackemcpherson@gmail.com)";
+const USER_AGENT = "tipper-worker/4.1.1 (jackemcpherson@gmail.com)";
 const Id = Schema.Int.check(Schema.isGreaterThan(0));
 
 /** Squiggle sends numbers as numbers or numeric strings. */
