@@ -31,8 +31,9 @@ repository's `public/docs/afl-data-ecosystem.md` in the same work.
 ## Minimal-Worker Exception
 
 Tipper applies the style guide's Minimal-Worker Exception. It uses Web Standard
-routing, prepared SQL and Wrangler. It omits Effect `Layer` composition, Alchemy,
-Drizzle and Hono. It validates all external inputs with `effect/Schema`.
+routing and prepared SQL. It omits Effect `Layer` composition, Drizzle and Hono.
+It validates all external inputs with `effect/Schema`. Alchemy deploys the Worker
+from `alchemy.run.ts`, and no code in `src/` depends on it.
 
 The owner accepted these departures from the exception's conditions in
 November 2026:
@@ -40,11 +41,7 @@ November 2026:
 - Four routes, where the exception allows three.
 - About 30 prepared statements, where the exception expects few.
 
-These parts of the full stack conflict with recorded ownership and stay out:
-
-- Drizzle, because AFL-MCP owns the schema and its migrations.
-- Alchemy and a `deploy` script, because cloudflare-infra owns bindings, cron
-  and promotion.
+Drizzle stays out because AFL-MCP owns the schema and its migrations.
 
 Stored and public names keep their existing form: snake_case row fields, the
 `home` and `away` values, and Boolean fields such as `ok`, `stale` and `alert`.

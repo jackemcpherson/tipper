@@ -1,7 +1,6 @@
 # Operations
 
-Use the pinned GitOps artefact and the retained evidence for operational
-changes.
+How Tipper publishes, deploys, reports and recovers.
 
 ## Publication and Locks
 
@@ -33,40 +32,31 @@ There is no force-unlock or historical prediction endpoint.
 Admission before the database deadline is the guarantee. It does not establish
 that Squiggle fetched a tip or that an upstream correction already reached D1.
 
-## Deployment Order
+## Deployment
 
-1. Preserve research tag `research/production-redesign-2026-09-05` at
-   `6b4cf4bf54923037194f06f0126cd6eb5d6dc8e5`.
-2. Merge and promote AFL-MCP's additive `0021_tipper_publication.sql` migration
-   and source-ingestion changes through cloudflare-infra. Existing Task 41
-   archives remain separate and unchanged.
-3. Refresh upcoming AFLM and AFLW fixtures from their source. Confirm populated
-   canonical `matches.kickoff_at`, then valid lineup replacement observations.
-   Never construct deadlines from `date` and `local_time`.
-4. Configure the Tipper `ADMIN_TOKEN` Worker secret through the normal secret
-   provisioning path. The infrastructure contract preserves that required secret.
-5. At first promotion, register `tipper_status.activated_at` once with an
-   `INSERT OR IGNORE` for row 1. Use the actual activation instant. Merge Tipper
-   and publish its full-revision artefact, then promote it through
-   cloudflare-infra with the five-minute cron. The scheduler repeats the
-   insert as a fallback and never moves an existing activation timestamp.
-6. Check real captures, links and identities for both competitions. Test manual
-   refresh before kickoff and after a lock. Confirm a retained Monday report.
-7. Complete Squiggle's ingestion agreement and end-to-end acceptance before
-   competition launch. Contact and submission need separate authorization.
+Merging to `main` deploys. `.github/workflows/gitops.yml` runs the checks, builds
+the bundle with its full source revision, applies `alchemy.run.ts` to the `prod`
+stage and reads `/health`. A pull request runs the same checks and plans the
+stack without applying it.
 
-The first deployment can fail its health verification until the scheduler
-publishes and resolves identities. Keep the new version active, inspect the
-per-match diagnostics, then rerun verification for the same pinned version.
-Never recover by restoring the legacy writer.
+- AFL-MCP owns the schema. Merge and deploy its migration before a Tipper change
+  that reads it.
+- The `ADMIN_TOKEN` secret lives on the Worker. The stack inherits it, so a deploy
+  never needs its value.
+- `/health` reports the state of the tips, not of the deploy. If the last step
+  fails, read the per-match diagnostics before suspecting the new version.
+- Never recover by restoring the legacy writer.
+
+The [first production deployment](rollout-2026-09-06.md) is a record of that day,
+when cloudflare-infra still promoted a pinned artefact. Squiggle's ingestion
+agreement and an end-to-end acceptance test remain open before the competition
+launch. Contact and submission need separate authorisation.
 
 Tests carry a copy of the upstream migration strictly as a fixture. They do not
 make Tipper a migration owner. Keep that fixture equal to AFL-MCP's migration.
 
-The existing infrastructure contract has no explicit Worker CPU limit. Local
-measurements are evidence about the implementation, not proof of a production
-CPU allowance. Verify the account's configured runtime budget and production D1
-row counts during promotion. Snapshot bounds fail closed instead of truncating.
+`alchemy.run.ts` sets no Worker CPU limit, so the account default applies.
+Snapshot bounds fail closed instead of truncating.
 
 ## Manual Refresh
 
@@ -112,7 +102,7 @@ missing predictions, collection problems or staleness.
 
 ## Recovery
 
-Keep old artefacts and additive schema. After activation, recovery must use a
+Keep the schema additive. Roll back by reverting the merge. Recovery must use a
 publisher that understands recorded locks and captures. The legacy direct writer
 can overwrite locked tips and is not a safe rollback target. Preserve runs,
 captures and reports when investigating corrections. Do not reconstruct missing
