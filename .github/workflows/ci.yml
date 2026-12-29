@@ -3,12 +3,12 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  # Pushes to main run this once, as the gate in publish-artifact.yml.
+  # Pushes to main run this once, as the gate in gitops.yml.
   workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Never cancel a main run: every main revision needs its published artefact.
+  # Never cancel a main run: it gates the deploy.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
