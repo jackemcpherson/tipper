@@ -301,8 +301,10 @@ interface Observations {
 
 /**
  * Collect the weekly report for the current reporting week, at most once per hour until one
- * succeeds. Failed attempts are retained with whatever was observed and never replace
- * successful evidence. Nothing is collected before prospective coverage is activated.
+ * succeeds. A retry that observes and scores the same as the previous report moves that
+ * report's observation time instead of storing another copy. Failed attempts are retained with
+ * whatever was observed and never replace successful evidence. Nothing is collected before
+ * prospective coverage is activated.
  *
  * @param db - The shared AFL database.
  * @param api - The Squiggle client.
@@ -320,10 +322,10 @@ export async function collectReport(db: D1Database, api: Squiggle, now: Date): P
   if (!activation || Date.parse(week) < Date.parse(activation.activated_at)) return;
 
   const previous = await row(
-    Schema.Struct({ status: Schema.String, observed_at: Schema.String }),
+    Schema.Struct({ id: Schema.Int, status: Schema.String, observed_at: Schema.String }),
     db
       .prepare(
-        "SELECT status,observed_at FROM tipper_reports WHERE season=? AND week=? ORDER BY id DESC LIMIT 1",
+        "SELECT id,status,observed_at FROM tipper_reports WHERE season=? AND week=? ORDER BY id DESC LIMIT 1",
       )
       .bind(season, week),
   );
@@ -373,18 +375,24 @@ export async function collectReport(db: D1Database, api: Squiggle, now: Date): P
             comparison.source === "Punters" && comparison.count === result.coverage.published,
         ));
 
+    const observedAt = now.toISOString();
+    const report = [isPartial ? "partial" : "ok", JSON.stringify(evidence), JSON.stringify(result)];
+
+    // The hourly wait and the public observation time both read `observed_at`, so it must move.
+    const unchanged = await db
+      .prepare(
+        "UPDATE tipper_reports SET observed_at=? WHERE id=? AND status=? AND evidence=? AND result=?",
+      )
+      .bind(observedAt, previous?.id ?? null, ...report)
+      .run();
+
+    if (unchanged.meta.changes > 0) return;
+
     await db
       .prepare(
         "INSERT INTO tipper_reports(season,week,observed_at,status,evidence,result) VALUES(?,?,?,?,?,?)",
       )
-      .bind(
-        season,
-        week,
-        now.toISOString(),
-        isPartial ? "partial" : "ok",
-        JSON.stringify(evidence),
-        JSON.stringify(result),
-      )
+      .bind(season, week, observedAt, ...report)
       .run();
   } catch (error) {
     await db

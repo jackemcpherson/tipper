@@ -94,6 +94,21 @@ async function insertWomensSeason(): Promise<void> {
   ]);
 }
 
+/** Publish the round, then complete its matches as if played on 22 August 2026. */
+async function playPublishedRound(): Promise<void> {
+  await publishRound(db, round);
+  await db.batch([
+    db.prepare("INSERT INTO tipper_status(id,activated_at) VALUES(1,'2026-03-01T00:00:00.000Z')"),
+    db.prepare(
+      "UPDATE tipper_predictions SET kickoff_at='2026-08-22T00:00:00.000Z',published_at='2026-08-20T00:00:00.000Z'",
+    ),
+    db.prepare("UPDATE tipper_runs SET published_at='2026-08-20T00:00:00.000Z'"),
+    db.prepare(
+      "UPDATE matches SET status='Complete',home_points=90,away_points=60,kickoff_at='2026-08-22T00:00:00.000Z'",
+    ),
+  ]);
+}
+
 async function get(path: string): Promise<{ status: number; body: unknown }> {
   const response = await mf.dispatchFetch(`https://tipper.test${path}`);
 
@@ -452,18 +467,36 @@ describe("weekly report and Squiggle identities", () => {
     });
   });
 
+  it("moves the observation time of an unchanged report and stores a changed one", async () => {
+    await playPublishedRound();
+
+    const api = squiggleServing({});
+
+    await collectReport(db, api, new Date("2026-08-24T22:05:00Z"));
+    await collectReport(db, api, new Date("2026-08-24T23:06:00Z"));
+
+    expect(await count("tipper_reports")).toBe(1);
+    expect(await latestReport(db, 2026, new Date("2026-08-24T23:07:00Z"))).toMatchObject({
+      observedAt: "2026-08-24T23:06:00.000Z",
+      status: "partial",
+      report: { coverage: { expected: 2, published: 2 } },
+    });
+
+    // The unchanged retry still starts the next hourly wait.
+    await collectReport(db, api, new Date("2026-08-24T23:11:00Z"));
+    expect(api.calls()).toBe(2);
+
+    await db.prepare("UPDATE matches SET home_points=91 WHERE id=1").run();
+    await collectReport(db, api, new Date("2026-08-25T00:07:00Z"));
+    expect(await count("tipper_reports")).toBe(2);
+
+    // A new reporting week needs its own report, even when nothing else has changed.
+    await collectReport(db, api, new Date("2026-08-31T22:05:00Z"));
+    expect(await count("tipper_reports")).toBe(3);
+  });
+
   it("retains observations before reporting a collection failure and preserves the previous report", async () => {
-    await publishRound(db, round);
-    await db.batch([
-      db.prepare("INSERT INTO tipper_status(id,activated_at) VALUES(1,'2026-03-01T00:00:00.000Z')"),
-      db.prepare(
-        "UPDATE tipper_predictions SET kickoff_at='2026-08-22T00:00:00.000Z',published_at='2026-08-20T00:00:00.000Z'",
-      ),
-      db.prepare("UPDATE tipper_runs SET published_at='2026-08-20T00:00:00.000Z'"),
-      db.prepare(
-        "UPDATE matches SET status='Complete',home_points=90,away_points=60,kickoff_at='2026-08-22T00:00:00.000Z'",
-      ),
-    ]);
+    await playPublishedRound();
     await collectReport(db, squiggleServing({}), new Date("2026-08-24T22:05:00Z"));
 
     expect(await latestReport(db, 2026, new Date("2026-08-24T22:06:00Z"))).toMatchObject({
