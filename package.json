@@ -36,7 +36,7 @@
     "alchemy": "2.0.0-beta.88",
     "miniflare": "5.20260730.0-alpha",
     "typescript": "7.0.2",
-    "vite-plus": "1.9.0",
+    "vite-plus": "1.12.0",
     "vitest": "5.1.2",
     "wrangler": "4.171.1"
   },
