@@ -86,6 +86,9 @@ the
 actual outcomes and observed Squiggle field with every report. Failed collection
 attempts remain available. Retry hourly and keep the previous successful report.
 
+A retry that finds nothing new moves the observation time of the previous report.
+It stores another report only when the evidence, score or status changes.
+
 A reporting period with no expected prospective matches is a valid empty report.
 It has zero coverage, null performance metrics and no ranking. Reports start at
 the first Monday 22:00 UTC after activation. They are never backdated.
