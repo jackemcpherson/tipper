@@ -23,25 +23,25 @@
     "types": "wrangler types src/env.d.ts --env-interface Env --include-runtime false"
   },
   "dependencies": {
-    "effect": "4.2.1"
+    "effect": "4.2.2"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.88",
-    "@cloudflare/workers-types": "5.20261205.1",
-    "@effect/platform-bun": "4.2.1",
-    "@effect/platform-node": "4.2.1",
-    "@effect/vitest": "4.2.1",
-    "@oxlint/plugins": "1.97.0",
-    "@types/bun": "1.4.5",
+    "@cloudflare/workers-types": "5.20261223.1",
+    "@effect/platform-bun": "4.2.2",
+    "@effect/platform-node": "4.2.2",
+    "@effect/vitest": "4.2.2",
+    "@oxlint/plugins": "1.99.0",
+    "@types/bun": "1.5.0",
     "alchemy": "2.0.0-beta.88",
-    "miniflare": "5.20260730.0-alpha",
-    "typescript": "7.0.2",
+    "miniflare": "5.20261217.1",
+    "typescript": "7.1.2",
     "vite-plus": "1.9.0",
     "vitest": "5.1.2",
-    "wrangler": "4.171.1"
+    "wrangler": "4.177.0"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
     "vitest": "5.1.2"
   },
   "engines": {
